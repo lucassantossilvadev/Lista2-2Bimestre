@@ -1,73 +1,96 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using System.Data;
+using Microsoft.Data.SqlClient;
 using Uniaraxa.Domain.Entities;
-using Uniaraxa.Service.Services;
+using Uniaraxa.Domain.Interfaces;
 
-namespace Uniaraxa.API.Controllers
+namespace Uniaraxa.Infra.Repositories
 {
-    public class TeacherController : ControllerBase
+    public class TeacherRepository : ITeacherRepository
     {
-        private readonly ITeacherService _teacherService;
+        private readonly string _connectionString;
 
-        public TeacherController(ITeacherService teacherService)
+        public TeacherRepository(string connectionString)
         {
-            _teacherService = teacherService;
+            ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+            _connectionString = connectionString;
         }
 
-        [HttpGet]
-        [Route("api/teacher")]
-        public IActionResult GetAllTeachers()
+        public void AddTeacher(Teacher teacher)
         {
-            var teachers = _teacherService.GetAllTeachers();
-            return Ok(teachers);
+            ArgumentNullException.ThrowIfNull(teacher);
+            using var connection = new SqlConnection(_connectionString);
+            using var command = new SqlCommand("INSERT INTO dbo.Teachers ([Name], Email, UrlLattes, DataAdmissao) OUTPUT INSERTED.Id VALUES (@Name, @Email, @UrlLattes, @DataAdmissao);", connection);
+            AddTeacherParameters(command, teacher);
+            connection.Open();
+            teacher.Id = (int)command.ExecuteScalar()!;
         }
 
-        [HttpGet]
-        [Route("api/teacher/{id}")]
-        public IActionResult GetTeacherById(int id)
+        public void UpdateTeacher(Teacher teacher)
         {
-            var teacher = _teacherService.GetTeacherById(id);
-            if (teacher is null)
+            ArgumentNullException.ThrowIfNull(teacher);
+            using var connection = new SqlConnection(_connectionString);
+            using var command = new SqlCommand("UPDATE dbo.Teachers SET [Name] = @Name, Email = @Email, UrlLattes = @UrlLattes, DataAdmissao = @DataAdmissao WHERE Id = @Id;", connection);
+            AddTeacherParameters(command, teacher);
+            command.Parameters.Add("@Id", SqlDbType.Int).Value = teacher.Id;
+            connection.Open();
+            command.ExecuteNonQuery();
+        }
+
+        public void DeleteTeacher(int id)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            using var command = new SqlCommand("DELETE FROM dbo.Teachers WHERE Id = @Id;", connection);
+            command.Parameters.Add("@Id", SqlDbType.Int).Value = id;
+            connection.Open();
+            command.ExecuteNonQuery();
+        }
+
+        public Teacher? GetTeacherById(int id)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            using var command = new SqlCommand("SELECT Id, [Name], Email, UrlLattes, DataAdmissao FROM dbo.Teachers WHERE Id = @Id;", connection);
+            command.Parameters.Add("@Id", SqlDbType.Int).Value = id;
+            connection.Open();
+            using var reader = command.ExecuteReader();
+            return reader.Read() ? MapTeacher(reader) : null;
+        }
+
+        public List<Teacher> GetAllTeachers()
+        {
+            using var connection = new SqlConnection(_connectionString);
+            using var command = new SqlCommand("SELECT Id, [Name], Email, UrlLattes, DataAdmissao FROM dbo.Teachers ORDER BY Id;", connection);
+            connection.Open();
+            using var reader = command.ExecuteReader();
+            var teachers = new List<Teacher>();
+            while (reader.Read())
             {
-                return NotFound("Teacher not found.");
+                teachers.Add(MapTeacher(reader));
             }
-            return Ok(teacher);
+            return teachers;
         }
 
-        [HttpPost]
-        [Route("api/teacher")]
-        public IActionResult AddTeacher([FromBody] Teacher teacher)
+        private static void AddTeacherParameters(SqlCommand command, Teacher teacher)
         {
-            _teacherService.AddTeacher(teacher);
-            return CreatedAtAction(nameof(GetTeacherById), new { id = teacher.Id }, teacher);
-        }
-
-        [HttpPut]
-        [Route("api/teacher/{id}")]
-        public IActionResult UpdateTeacher(int id, [FromBody] Teacher teacher)
-        {
-            var existing = _teacherService.GetTeacherById(id);
-            if (existing is null)
+            ArgumentNullException.ThrowIfNull(teacher.Name);
+            ArgumentNullException.ThrowIfNull(teacher.Email);
+            ArgumentNullException.ThrowIfNull(teacher.UrlLattes);
+            if (teacher.Name.Length > 200 || teacher.Email.Length > 320 || teacher.UrlLattes.Length > 500)
             {
-                return NotFound("Teacher not found.");
+                throw new ArgumentException("Name deve ter ate 200 caracteres, Email ate 320 e UrlLattes ate 500.", nameof(teacher));
             }
-
-            teacher.Id = id;
-            _teacherService.UpdateTeacher(teacher);
-            return Ok(teacher);
+            command.Parameters.Add("@Name", SqlDbType.NVarChar, 200).Value = teacher.Name;
+            command.Parameters.Add("@Email", SqlDbType.NVarChar, 320).Value = teacher.Email;
+            command.Parameters.Add("@UrlLattes", SqlDbType.NVarChar, 500).Value = teacher.UrlLattes;
+            command.Parameters.Add("@DataAdmissao", SqlDbType.Date).Value = teacher.DataAdmissao;
         }
 
-        [HttpDelete]
-        [Route("api/teacher/{id}")]
-        public IActionResult DeleteTeacher(int id)
+        private static Teacher MapTeacher(SqlDataReader reader) => new Teacher
         {
-            var existing = _teacherService.GetTeacherById(id);
-            if (existing is null)
-            {
-                return NotFound("Teacher not found.");
-            }
-
-            _teacherService.DeleteTeacher(id);
-            return NoContent();
-        }
+            Id = reader.GetInt32(0),
+            Name = reader.GetString(1),
+            Email = reader.GetString(2),
+            UrlLattes = reader.GetString(3),
+            DataAdmissao = reader.GetDateTime(4)
+        };
     }
 }
